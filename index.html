@@ -217,18 +217,19 @@ $('swirl').onclick=()=>$('answer').textContent='The pump is moving coolant, but 
 
 /* ---------- live ---------- */
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-let link=null,run=false,hist=[],trip=null,wake=null;
+let step='';let link=null,run=false,hist=[],trip=null,wake=null;
 async function bleLink(all){
-  const S=[0xffe0,0xfff0,'6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
-  const dev=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,optionalServices:S}:{filters:[{services:[0xffe0]},{services:[0xfff0]},{namePrefix:'OBD'},{namePrefix:'LELink'}],optionalServices:S});
-  const srv=await dev.gatt.connect();let svc=null;
+  const U=x=>'0000'+x+'-0000-1000-8000-00805f9b34fb',S=[U('ffe0'),U('fff0'),'6e400001-b5a3-f393-e0a9-e50e24dcca9e'];step='choosing the adapter';
+  const dev=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,optionalServices:S}:{filters:[{services:[S[0]]},{services:[S[1]]},{namePrefix:'OBD'},{namePrefix:'LELink'}],optionalServices:S});
+  step='opening the adapter';const srv=await dev.gatt.connect();step='finding its data channel';let svc=null;
   for(const s of S){try{svc=await srv.getPrimaryService(s);break}catch(e){}}
   if(!svc)throw Error('That device is not an OBD adapter this page knows.');
-  const ch=await svc.getCharacteristics(),rx=ch.find(c=>c.properties.notify||c.properties.indicate),tx=ch.find(c=>c!==rx&&(c.properties.write||c.properties.writeWithoutResponse))||rx;
+  let ch;try{ch=await svc.getCharacteristics()}catch(e){ch=[await svc.getCharacteristic(U('ffe1'))]}
+  const rx=ch.find(c=>c.properties.notify||c.properties.indicate),tx=ch.find(c=>c!==rx&&(c.properties.write||c.properties.writeWithoutResponse))||rx;
   if(!rx)throw Error('The adapter has no data channel.');
   let buf='',done=null;const td=new TextDecoder(),te=new TextEncoder();
   rx.addEventListener('characteristicvaluechanged',e=>{buf+=td.decode(e.target.value);if(buf.includes('>')&&done){const d=done;done=null;d(buf);buf=''}});
-  await rx.startNotifications();
+  await rx.startNotifications();step='talking to the adapter';
   let gone=false;dev.addEventListener('gattserverdisconnected',()=>{gone=true;if(done){done('');done=null}});
   return {
     async send(cmd,ms=4000){
@@ -323,7 +324,10 @@ async function start(mode){
     hist=[];trip={miles:0,gal:0,max:0,at:Date.now()};run=true;$('gauges').hidden=$('stop').hidden=false;$('scan').disabled=false;
     try{wake=await navigator.wakeLock.request('screen')}catch(e){}
     await loop(mode==='demo');
-  }catch(e){$('state').textContent=e.message==='lost'?'The adapter disconnected. Tap Connect to start again.':e.name==='NotFoundError'?'No adapter chosen. Check it is plugged in, close Dr. Prius and Car Scanner, then try again.':'Could not connect: '+e.message}
+  }catch(e){
+    const why=typeof e==='string'?e:(e&&(e.message||e.name))||'';
+    $('state').textContent=why==='lost'?'The adapter disconnected. Tap Connect to start again.':step==='choosing the adapter'?'No adapter was chosen. Plug it into the car, put the car in Ready, close Dr. Prius and Car Scanner, then tap Connect and pick it from the list.'+(why?' ('+why+')':''):'Stopped while '+step+'. Close Dr. Prius and Car Scanner, unplug and replug the adapter, then try again.'+(why?' ('+why+')':'');
+  }
   finish(mode==='demo');
 }
 function finish(demo){
