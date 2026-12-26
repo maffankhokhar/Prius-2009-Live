@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prius dashboard</title>
+<meta name="claude:search" content="A dashboard for a 2004-2009 Toyota Prius. It shows a fuel log as a bar chart of MPG per tank, explains trouble codes, walks through an inverter pump check, and reads live inverter temperature, hybrid battery and trip MPG from a Bluetooth LE OBD2 adapter. Deep teal in-car display look. Also: car gauge app, OBD scanner, MPG tracker.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100,400;100,600;112,700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0c3032;--deep:#082325;--line:#2b5b5b;--ink:#eff8f3;--dim:#a9cbc3;--mint:#7be3bd;--hot:#ff8468}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+section{padding:32px max(5vw,16px)}section>*{max-width:1000px;margin-inline:auto}
+h1,h2{font-stretch:112%;font-weight:700;line-height:1.1;margin:0 0 8px;font-size:clamp(26px,5vw,38px)}
+h3{font-size:18px;margin:0 0 4px}p{margin:0 0 12px;max-width:66ch}small,.dim{color:var(--dim);font-size:14px}
+button{font:600 16px Archivo,system-ui,sans-serif;min-height:44px;padding:8px 18px;border-radius:8px;border:1px solid var(--mint);background:none;color:var(--ink);cursor:pointer}
+button.go{background:var(--mint);color:#06211f}button:disabled{opacity:.45}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:18px;margin:18px auto}
+.figs b{display:block;font-size:30px;font-stretch:112%;line-height:1.1;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+.away #live{order:1}.away #codes{order:2}.away #fuel{display:none}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+#fuel{background:var(--deep)}
+#bars{position:relative;height:230px;display:flex;align-items:flex-end;gap:3px;border-bottom:1px solid var(--dim);margin-top:18px;padding-right:30px}
+#bars i{position:absolute;left:0;right:0;border-top:1px solid var(--line);font:13px Archivo,sans-serif;color:var(--dim);text-align:right}
+#bars button{position:relative;flex:1;min-height:0;padding:0;border:0;border-radius:3px 3px 0 0;background:#4aa98d}
+#bars button.on{background:var(--ink)}#bars button.none{background:none;border:1px dashed var(--dim);border-bottom:0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15px}
+th,td{text-align:right;padding:4px;border-bottom:1px solid var(--line)}th{color:var(--dim);font-weight:400}
+th:first-child,td:first-child{text-align:left}td button{border:0;padding:0;text-decoration:underline;text-underline-offset:4px;font-weight:400;font-size:15px;white-space:nowrap}
+dialog{border:0;border-radius:14px;background:var(--bg);color:var(--ink);width:min(420px,92vw);padding:22px}dialog::backdrop{background:#021112cc}
+label{display:block;margin-bottom:12px}input{display:block;width:100%;min-height:44px;font:16px Archivo,sans-serif;padding:8px 10px;border-radius:8px;border:1px solid var(--dim);background:var(--deep);color:var(--ink)}
+</style>
+<section id="fuel">
+<h1 id="fuelhead">Fuel log</h1>
+<p id="fuelmsg" class="dim" role="status">Loading your fill-ups</p>
+<div id="fuelbody" hidden>
+<div id="bars" role="group" aria-label="MPG for each tank"></div>
+<p id="pick" class="dim" style="margin-top:10px" aria-live="polite"></p>
+<div class="figs" id="fuelfigs"></div>
+</div>
+<div class="row"><button class="go" id="add">Add fill-up</button></div>
+<div id="logwrap" hidden><table><thead><tr><th>Date</th><th>Miles</th><th>Gal</th><th>MPG</th><th>$/gal</th></tr></thead><tbody id="log"></tbody></table>
+<p class="dim" style="margin-top:10px">Tap a date to fix or delete that fill-up.</p></div>
+</section>
+
+<style>
+#codes ol{padding-left:22px;max-width:66ch}#codes li{margin-bottom:8px}
+.code{border-top:1px solid var(--line);padding:14px 0}.code.urgent h3{color:var(--hot)}
+#pump{background:var(--deep);border-radius:14px;padding:20px;margin-block:18px}
+#answer{font-weight:600;margin-top:10px}
+</style>
+<section id="codes">
+<h2 id="codehead">Trouble codes</h2>
+<p id="codemsg" class="dim">Connect to the car to read its codes.</p>
+<div id="codelist"></div>
+<div id="pump">
+<h3>Check the inverter pump</h3>
+<ol><li>Turn the car off and let it cool. Don't touch any orange cables.</li>
+<li>Find the small coolant tank by the silver inverter box. The coolant should be pink and between the marks.</li>
+<li>Take that tank's cap off. With your foot off the brake, press Power twice.</li>
+<li>Look inside the tank. Is the coolant moving?</li></ol>
+<div class="row"><button id="still">It's still</button><button id="swirl">It's swirling</button></div>
+<p id="answer" aria-live="polite"></p>
+</div>
+</section>
+
+<style>
+#live{background:#114143}
+#temp{font-size:clamp(64px,20vw,120px);font-weight:700;font-stretch:112%;line-height:1;font-variant-numeric:tabular-nums}
+#live.hot{background:#8d2a1b}
+#track{height:14px;border-radius:7px;background:var(--deep);position:relative;margin:14px auto 4px}
+#fill{height:100%;width:0;border-radius:7px;background:var(--mint)}#live.hot #fill{background:var(--ink)}
+#track u{position:absolute;left:70.4%;top:-5px;bottom:-5px;border-left:2px solid var(--ink)}
+#spark{width:100%;height:120px;display:block;margin-top:14px}
+#trips div{border-top:1px solid var(--line);padding:10px 0}
+</style>
+<section id="live">
+<h2>Live from the car</h2>
+<p id="state" role="status">Not connected.</p>
+<div class="row"><button class="go" id="connect">Connect</button><button id="all">Show all Bluetooth devices</button><button id="demo">Try sample data</button><button id="stop" hidden>Stop and save trip</button></div>
+<div id="gauges" hidden>
+<p style="margin:0">Hottest inverter reading</p>
+<div id="temp">--</div>
+<div id="track"><div id="fill"></div><u></u></div>
+<p class="dim">The line marks 176 °F, the top of the usual street-driving range.</p>
+<p id="verdict" style="font-weight:600"></p>
+<svg id="spark" role="img" aria-label="Inverter temperature since connecting"></svg>
+<div class="figs" id="tiles"></div>
+<div class="row"><button id="scan">Read trouble codes</button></div>
+</div>
+<p class="dim">Read only. This page never clears codes or changes settings in the car. Trip MPG is an estimate from airflow, so your pump log stays the accurate one. Set it up while parked and don't watch it while driving.</p>
+<div id="trips"></div>
+</section>
+
+<dialog id="dlg"><form id="form">
+<h3 id="dlgt">Add fill-up</h3>
+<label>Date<input type="date" id="f-date" required></label>
+<label>Trip miles (leave blank if unknown)<input id="f-miles" inputmode="decimal"></label>
+<label>Gallons<input id="f-gal" inputmode="decimal" required></label>
+<label>Total paid, $ (optional)<input id="f-total" inputmode="decimal"></label>
+<p id="ferr" style="color:var(--hot)" role="alert"></p>
+<div class="row"><button class="go" id="save">Save</button><button type="button" id="cancel">Cancel</button><button type="button" id="del" hidden>Delete</button></div>
+</form></dialog>
+
+<script id="core">
+/* Adapter protocol and Prius Gen 2 formulas. Pure functions, so they can be tested. */
+const OBD={
+  // Strip ELM327 framing and return the data bytes after the reply prefix, or null.
+  bytes(raw,prefix){
+    const L=raw.replace(/>/g,'').split(/[\r\n]+/).map(s=>s.replace(/\s/g,'').toUpperCase()).filter(Boolean);
+    let hex='',len=0;
+    for(const l of L){
+      if(/^[0-9A-F]{3}$/.test(l)){len=parseInt(l,16);continue}
+      const m=l.match(/^[0-9A-F]:([0-9A-F]+)$/);
+      if(m){hex+=m[1];continue}
+      if(!len&&/^[0-9A-F]+$/.test(l)&&l.startsWith(prefix)){hex=l;break}
+    }
+    if(len)hex=hex.slice(0,len*2);
+    if(!hex.startsWith(prefix)||(len&&hex.length<len*2))return null;
+    return (hex.slice(prefix.length).match(/../g)||[]).map(h=>parseInt(h,16));
+  },
+  f:c=>c*1.8+32,
+  c3(b){ // hybrid ECU 7E2, 21C3
+    if(!b||b.length<29)return {};
+    return {soc:.392*b[18],inv1:1.8*b[24]-58,inv2:1.8*b[25]-58,mot1:1.8*b[26]-58,mot2:1.8*b[27]-58,volts:2*b[28]};
+  },
+  c4:b=>b&&b.length>5?{conv:1.8*b[5]-58}:{},
+  ce:b=>b&&b.length>2?{amps:2.56*b[1]+.01*b[2]-327.68}:{},
+  cf(b){ // battery ECU 7E3, 21CF
+    if(!b||b.length<16)return {};
+    const t=i=>4.608*b[i]+.018*b[i+1]-557.824;
+    return {batt:Math.max(t(10),t(12),t(14)),aux:.2*b[3]-25.6};
+  },
+  dtc(b){ // reply to mode 03 on CAN: count, then two bytes per code
+    if(!b)return null;const out=[];
+    for(let i=1;i+1<b.length&&out.length<b[0];i+=2)
+      if(b[i]||b[i+1])out.push('PCBU'[b[i]>>6]+((b[i]>>4)&3)+(b[i]&15).toString(16).toUpperCase()+b[i+1].toString(16).padStart(2,'0').toUpperCase());
+    return out;
+  },
+  gps:maf=>maf/14.7/2835 // gallons of fuel per second from grams of air per second
+};
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const inClaude=!!self.claude||/claude/i.test(location.hostname);
+if(!inClaude)document.body.classList.add('away');
+const n1=(x,d=1)=>x==null||!isFinite(x)?'--':x.toFixed(d);
+const day=s=>{const[y,m,d]=s.split('-');return new Date(y,m-1,d).toLocaleDateString('en-US',{month:'short',day:'numeric'})};
+const fig=(v,l)=>`<div><b>${v}</b><small>${l}</small></div>`;
+
+/* ---------- fuel ---------- */
+let db=null,fills=[],editing=null,sel=null;
+const mpg=r=>r.miles&&r.gallons?r.miles/r.gallons:null;
+function drawFuel(){
+  $('fuelbody').hidden=$('logwrap').hidden=!fills.length;
+  $('fuelmsg').hidden=!!fills.length;
+  if(!fills.length){$('fuelhead').textContent='Fuel log';$('fuelmsg').textContent='No fill-ups yet. Add your first one.';return}
+  const w=fills.filter(mpg),sm=w.reduce((a,r)=>a+r.miles,0),sg=w.reduce((a,r)=>a+r.gallons,0);
+  const c=w.filter(r=>r.total),cpm=c.reduce((a,r)=>a+r.total,0)/c.reduce((a,r)=>a+r.miles,0);
+  const last=w[w.length-1],best=w.reduce((a,r)=>mpg(r)>mpg(a)?r:a,w[0]);
+  $('fuelhead').textContent=w.length?`Averaging ${n1(sm/sg)} MPG over ${Math.round(sm).toLocaleString('en-US')} miles`:'Fuel log';
+  if(!fills.some(r=>r.id===sel))sel=fills[fills.length-1].id;
+  $('bars').innerHTML=[20,40,60].map(v=>`<i style="bottom:${v/60*92}%">${v}</i>`).join('')+
+    fills.map(r=>`<button data-id="${esc(r.id)}" class="${r.id===sel?'on':''} ${mpg(r)?'':'none'}" style="height:${Math.min(100,(mpg(r)||12)/60*92)}%" aria-label="${day(r.date)}, ${mpg(r)?n1(mpg(r))+' MPG':'miles unknown'}"></button>`).join('');
+  const s=fills.find(r=>r.id===sel);
+  $('pick').textContent=`${day(s.date)}: ${mpg(s)?n1(mpg(s))+' MPG, '+n1(s.miles)+' miles':'miles not recorded'} on ${s.gallons} gallons${s.note?'. '+s.note:''}`;
+  $('fuelfigs').innerHTML=w.length?fig(n1(mpg(last)),'Last tank, '+day(last.date))+fig(n1(mpg(best)),'Best tank, '+day(best.date))+fig(c.length?(cpm*100).toFixed(1)+'¢':'--','Fuel cost per mile')+fig(fills.length,'Fill-ups logged'):'';
+  $('log').innerHTML=[...fills].reverse().map(r=>`<tr><td><button data-id="${esc(r.id)}">${day(r.date)}</button></td><td>${n1(r.miles)}</td><td>${n1(r.gallons,2)}</td><td>${n1(mpg(r))}</td><td>${r.total?(r.total/r.gallons).toFixed(2):'--'}</td></tr>`).join('');
+}
+$('bars').onclick=e=>{const b=e.target.closest('button');if(b){sel=b.dataset.id;drawFuel()}};
+function openForm(r,draft){
+  editing=r?r.id:null;const d=new Date(),v=draft||r||{};
+  $('dlgt').textContent=r?'Edit fill-up':'Add fill-up';$('del').hidden=!r;$('del').textContent='Delete';$('ferr').textContent='';
+  $('f-date').value=v.date||[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+  $('f-miles').value=v.miles??'';$('f-gal').value=v.gallons??'';$('f-total').value=v.total??'';
+  if(!$('dlg').open)$('dlg').showModal();
+}
+$('add').onclick=()=>openForm();$('cancel').onclick=()=>$('dlg').close();
+$('log').onclick=e=>{const b=e.target.closest('button');if(b)openForm(fills.find(r=>r.id===b.dataset.id))};
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const num=i=>{const t=$(i).value.replace(/[$,\s]/g,'');return t===''?null:Number(t)};
+  const r={date:$('f-date').value,miles:num('f-miles'),gallons:num('f-gal'),total:num('f-total')};
+  if(!r.date||!(r.gallons>0)||(r.miles!==null&&!(r.miles>0))||(r.total!==null&&!(r.total>0)))return $('ferr').textContent='Enter a date and gallons. Numbers must be above zero.';
+  if(!db)return $('ferr').textContent='Saving is not available here. Open this page in Claude while signed in.';
+  const old=fills.find(x=>x.id===editing);if(old&&old.note)r.note=old.note;
+  const id=editing||r.date+'-'+Math.random().toString(36).slice(2,7);
+  $('save').disabled=true;
+  try{await db.doc('fills/'+id).set(r);sel=id;$('dlg').close()}catch(x){$('ferr').textContent='That did not save. Check your connection and try again.'}
+  $('save').disabled=false;
+};
+$('del').onclick=async()=>{
+  if($('del').textContent==='Delete')return $('del').textContent='Tap again to delete';
+  try{await db.doc('fills/'+editing).delete();$('dlg').close()}catch(x){$('ferr').textContent='That did not delete. Try again.'}
+};
+
+/* ---------- codes ---------- */
+const INFO={
+P0A93:['Inverter not cooling properly','Do this first. The usual cause is a failed inverter coolant pump, but a blown AM2 fuse, trapped air or low coolant can do it too. Avoid highway and long trips until it is checked. If the red triangle comes on, pull over and park.'],
+P0031:['Front air/fuel sensor heater','Check the 15A A/F HTR fuse first. The usual fix is the upstream sensor, Denso 234-9056. It can lower MPG and fail an emissions test.'],
+P2237:['Front air/fuel sensor circuit open','Same sensor as P0031, or its wiring and plug. Fix that sensor before chasing this one.'],
+P1116:['Coolant storage tank sensor','On this Prius it is the sensor on the coolant thermos near the left headlight, not the main engine sensor. It can wait.']};
+const RANK=['P0A93','P0031','P2237','P1116'];
+function drawCodes(list,when){
+  const L=[...new Set(list)].sort((a,b)=>(RANK.indexOf(a)+99)%99-(RANK.indexOf(b)+99)%99);
+  $('codehead').textContent=L.includes('P0A93')?'Fix the inverter cooling first':L.length?`${L.length} trouble code${L.length>1?'s':''}`:'No stored codes';
+  $('codemsg').textContent=when;
+  $('codelist').innerHTML=L.map(c=>`<div class="code ${c==='P0A93'?'urgent':''}"><h3>${esc(c)}: ${INFO[c]?INFO[c][0]:'Not in this guide'}</h3><p>${INFO[c]?INFO[c][1]:'Look this code up for a 2004 to 2009 Prius, since generic descriptions can be wrong.'}</p></div>`).join('');
+}
+$('still').onclick=()=>$('answer').textContent='The pump has probably failed. Check the AM2 fuse first, because a dying pump can blow it. Keep driving to a minimum until it is fixed.';
+$('swirl').onclick=()=>$('answer').textContent='The pump is moving coolant, but it could still be weak. Trapped air or a cooling fan problem are the other suspects. Have it checked before a highway trip.';
+
+/* ---------- live ---------- */
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let link=null,run=false,hist=[],trip=null,wake=null;
+async function bleLink(all){
+  const S=[0xffe0,0xfff0,'6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
+  const dev=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,optionalServices:S}:{filters:[{services:[0xffe0]},{services:[0xfff0]},{namePrefix:'OBD'},{namePrefix:'LELink'}],optionalServices:S});
+  const srv=await dev.gatt.connect();let svc=null;
+  for(const s of S){try{svc=await srv.getPrimaryService(s);break}catch(e){}}
+  if(!svc)throw Error('That device is not an OBD adapter this page knows.');
+  const ch=await svc.getCharacteristics(),rx=ch.find(c=>c.properties.notify||c.properties.indicate),tx=ch.find(c=>c!==rx&&(c.properties.write||c.properties.writeWithoutResponse))||rx;
+  if(!rx)throw Error('The adapter has no data channel.');
+  let buf='',done=null;const td=new TextDecoder(),te=new TextEncoder();
+  rx.addEventListener('characteristicvaluechanged',e=>{buf+=td.decode(e.target.value);if(buf.includes('>')&&done){const d=done;done=null;d(buf);buf=''}});
+  await rx.startNotifications();
+  let gone=false;dev.addEventListener('gattserverdisconnected',()=>{gone=true;if(done){done('');done=null}});
+  return {
+    async send(cmd,ms=4000){
+      if(gone)throw Error('lost');
+      buf='';const p=new Promise(r=>{done=r;setTimeout(()=>{if(done===r){done=null;r('')}},ms)});
+      const b=te.encode(cmd+'\r');
+      for(let i=0;i<b.length;i+=20){const part=b.slice(i,i+20);
+        if(tx.properties.writeWithoutResponse&&tx.writeValueWithoutResponse)await tx.writeValueWithoutResponse(part);else await tx.writeValue(part)}
+      return p;
+    },
+    close(){try{dev.gatt.disconnect()}catch(e){}}
+  };
+}
+// Sample link: answers in the adapter's own wire format, so the real parser runs.
+function demoLink(){
+  let t=0,head='';const h=x=>Math.max(0,Math.min(255,Math.round(x))).toString(16).padStart(2,'0').toUpperCase();
+  const multi=b=>{const s=b.join('');let o=(b.length).toString(16).padStart(3,'0').toUpperCase()+'\r0:'+s.slice(0,12)+'\r';for(let i=12,k=1;i<s.length;i+=14,k++)o+=(k%16).toString(16).toUpperCase()+':'+s.slice(i,i+14).padEnd(14,'0')+'\r';return o+'\r>'};
+  return {async send(c){
+    await wait(40);
+    if(c.startsWith('ATSH'))head=c.slice(4);if(c.startsWith('AT'))return 'OK\r\r>';
+    const mph=28+14*Math.sin(t/9),rpm=mph>22?1450:0;
+    if(c==='010C'){t++;return '410C'+h(rpm*4>>8)+h(rpm*4&255)+'\r\r>'}
+    if(c==='010D')return '410D'+h(mph*1.609)+'\r\r>';
+    if(c==='0105')return '4105'+h(84+40)+'\r\r>';
+    if(c==='0110'){const m=rpm?780:0;return '4110'+h(m>>8)+h(m&255)+'\r\r>'}
+    if(c==='21C3'){const b=Array(32).fill('00');b[18]=h(150);const k=t%80;b[24]=h(82+k*.55);b[25]=h(84+k*.6);b[26]=h(98);b[27]=h(102);b[28]=h(112);return multi(['61','C3',...b])}
+    if(c==='21C4'){const b=Array(8).fill('00');b[5]=h(90);return multi(['61','C4',...b])}
+    if(c==='21CE'){const v=32768+Math.round(900*Math.sin(t/5));return '61CE9A'+h(v>>8)+h(v&255)+'\r\r>'}
+    if(c==='21CF'){const b=Array(18).fill('00');b[3]=h(197);for(const i of[10,12,14]){b[i]=h(140);b[i+1]=h(60+i)}return multi(['61','CF',...b])}
+    if(c==='03')return head==='7E0'?'008\r0:430300311116\r1:22370000000000\r\r>':'43010A93\r\r>';
+    return 'NO DATA\r\r>';
+  },close(){}};
+}
+async function loop(demo){
+  const q=async(cmd,pre)=>OBD.bytes(await link.send(cmd),pre),cur={};let k=0,miss=0,lastT=performance.now();
+  while(run){
+    await link.send('ATSH7E0');
+    let b=await q('010C','410C');const rpm=b&&b.length>1?(b[0]*256+b[1])/4:null;
+    b=await q('010D','410D');const kmh=b?b[0]:null;
+    b=await q('0110','4110');const maf=b&&b.length>1?(b[0]*256+b[1])/100:null;
+    if(k%5===0){b=await q('0105','4105');cur.cool=b?OBD.f(b[0]-40):null}
+    await link.send('ATSH7E2');
+    const c3=OBD.c3(await q('21C3','61C3'));
+    for(const x of['soc','inv1','inv2','mot1','mot2','volts'])cur[x]=c3[x]??null;
+    if(k%5===1)cur.conv=OBD.c4(await q('21C4','61C4')).conv??null;
+    if(k%3===0){await link.send('ATSH7E3');cur.amps=OBD.ce(await q('21CE','61CE')).amps??null;
+      if(k%6===0){const cf=OBD.cf(await q('21CF','61CF'));cur.batt=cf.batt??null;cur.aux=cf.aux??null}}
+    if(!run)break;
+    const now=performance.now(),dt=Math.min(5,(now-lastT)/1000)*(demo?6:1);lastT=now;
+    cur.rpm=rpm;cur.mph=kmh==null?null:kmh*.62137;
+    const g=rpm>0&&maf?OBD.gps(maf):0;cur.now=cur.mph==null||cur.mph<1?null:g?cur.mph/3600/g:Infinity;
+    if(cur.mph!=null&&rpm!=null&&(rpm===0||maf!=null)){trip.miles+=cur.mph/3600*dt;trip.gal+=g*dt}
+    const hot=cur.inv1==null?null:Math.max(cur.inv1,cur.inv2);
+    if(hot!=null){trip.max=Math.max(trip.max,hot);hist.push(hot);if(hist.length>600)hist.shift()}
+    miss=rpm==null&&hot==null?miss+1:0;
+    $('state').textContent=miss>3?'Connected to the adapter, but the car is not answering. Put it in Ready.':demo?'Showing sample data, not your car.':'Connected and reading.';
+    show(cur,hot);k++;
+    if(scanAsk){scanAsk=false;await scan(demo)}
+  }
+}
+function show(c,hot){
+  const over=hot!=null&&hot>176;
+  $('live').classList.toggle('hot',over);
+  $('temp').textContent=hot==null?'--':Math.round(hot)+'°F';$('fill').style.width=Math.max(0,Math.min(100,(hot||0)/250*100))+'%';
+  $('verdict').textContent=hot==null?'Your car is not reporting inverter temperature right now.':over?'Hotter than normal. Pull over when it is safe, and let it cool.':'Within the normal range. This alone does not prove the pump is good.';
+  const T=(v,u,d=0)=>v==null?'--':v===Infinity?'Engine off':v.toFixed(d)+u;
+  $('tiles').innerHTML=fig(T(c.inv1,'°F'),'Inverter MG1')+fig(T(c.inv2,'°F'),'Inverter MG2')+fig(T(c.conv,'°F'),'Converter')+fig(T(c.soc,'%'),'Hybrid battery charge')+fig(T(c.batt,'°F'),'Hybrid battery temp')+fig(T(c.volts,' V'),'Hybrid battery volts')+fig(T(c.amps,' A',1),'Battery current, minus is charging')+fig(T(c.aux,' V',1),'12V battery')+fig(T(c.cool,'°F'),'Engine coolant')+fig(T(c.rpm,''),'Engine RPM')+fig(T(c.now,'',0),'MPG now, estimate')+fig(T(trip.gal>.005?trip.miles/trip.gal:null,'',1),'Trip MPG, estimate')+fig(T(trip.miles,'',1),'Trip miles')+fig(trip.max>0?Math.round(trip.max)+'°F':'--','Hottest this trip');
+  spark();
+}
+function spark(){
+  const s=$('spark'),W=s.clientWidth,H=120;if(!W||hist.length<2){s.innerHTML='';return}
+  const lo=Math.min(60,...hist),hi=Math.max(190,...hist),y=v=>H-4-(v-lo)/(hi-lo)*(H-10);
+  s.innerHTML=`<line x1="0" x2="${W}" y1="${y(176)}" y2="${y(176)}" stroke="currentColor" stroke-dasharray="4 5" opacity=".6"/><polyline fill="none" stroke="currentColor" stroke-width="2.5" points="${hist.map((v,i)=>(i/(hist.length-1)*W).toFixed(1)+','+y(v).toFixed(1)).join(' ')}"/>`;
+}
+let scanAsk=false;
+async function scan(demo){
+  let out=[],ok=0;
+  for(const h of['7E0','7E2']){await link.send('ATSH'+h);const c=OBD.dtc(OBD.bytes(await link.send('03'),'43'));if(c){ok++;out.push(...c)}}
+  $('scan').disabled=false;
+  if(!ok)return $('state').textContent='The car did not answer the code request. Try again in Ready.';
+  drawCodes(out,(demo?'Sample data, not a real scan.':'Read from the car '+new Date().toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'})+'.')+(ok<2?' One of the two computers did not answer, so this may be incomplete.':' Engine and hybrid computers only. Brake codes need Car Scanner.'));
+  $('codes').scrollIntoView();
+}
+$('scan').onclick=()=>{scanAsk=true;$('scan').disabled=true};
+async function start(mode){
+  if(mode!=='demo'&&!navigator.bluetooth){$('state').textContent=inClaude?'Live gauges cannot use Bluetooth inside Claude. Put the page file on your own web address and open that in the free Bluefy app.':'This browser has no Bluetooth access. Open this same address in the free Bluefy app.';return}
+  for(const i of['connect','all','demo'])$(i).disabled=true;
+  try{
+    $('state').textContent='Connecting';
+    link=mode==='demo'?demoLink():await bleLink(mode==='all');
+    for(const c of['ATZ','ATE0','ATL0','ATS0','ATH0','ATSP6'])await link.send(c);
+    hist=[];trip={miles:0,gal:0,max:0,at:Date.now()};run=true;$('gauges').hidden=$('stop').hidden=false;$('scan').disabled=false;
+    try{wake=await navigator.wakeLock.request('screen')}catch(e){}
+    await loop(mode==='demo');
+  }catch(e){$('state').textContent=e.message==='lost'?'The adapter disconnected. Tap Connect to start again.':e.name==='NotFoundError'?'No adapter chosen. Check it is plugged in, close Dr. Prius and Car Scanner, then try again.':'Could not connect: '+e.message}
+  finish(mode==='demo');
+}
+function finish(demo){
+  run=false;scanAsk=false;if(link)link.close();link=null;try{wake&&wake.release()}catch(e){}wake=null;
+  for(const i of['connect','all','demo'])$(i).disabled=false;$('stop').hidden=true;
+  if(trip&&!demo&&trip.miles>.2){const t=load();t.unshift(trip);try{localStorage.setItem('prius-trips',JSON.stringify(t.slice(0,60)))}catch(e){}drawTrips()}
+  if(demo){$('gauges').hidden=true;$('live').classList.remove('hot')}trip=null;
+}
+$('connect').onclick=()=>start('ble');$('all').onclick=()=>start('all');$('demo').onclick=()=>start('demo');
+$('stop').onclick=()=>{run=false;$('state').textContent='Stopped.'};
+const load=()=>{try{return JSON.parse(localStorage.getItem('prius-trips'))||[]}catch(e){return[]}};
+function drawTrips(){const t=load();$('trips').innerHTML=t.length?'<h3>Saved trips on this phone</h3>'+t.map(x=>`<div>${esc(new Date(x.at).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'}))}: ${n1(+x.miles)} miles, ${x.gal>.005?n1(x.miles/x.gal)+' MPG estimate':'too short for MPG'}, inverter peaked at ${x.max?Math.round(x.max)+'°F':'an unknown temperature'}</div>`).join(''):''}
+drawTrips();
+new ResizeObserver(spark).observe($('spark'));
+
+/* ---------- saved data ---------- */
+if(inClaude){
+  const hot=self.claude&&self.claude.hot;
+  if(hot&&hot.snapshot)hot.snapshot(()=>$('dlg').open?{draft:{date:$('f-date').value,miles:$('f-miles').value,gallons:$('f-gal').value,total:$('f-total').value},editing}:{});
+  if(hot&&hot.ready)hot.ready(d=>{if(d&&d.draft){openForm(d.editing?{id:d.editing}:null,d.draft)}});
+  const slow=setTimeout(()=>{if(!fills.length)$('fuelmsg').textContent='Your fill-ups are taking a while to load. Check that you are signed in, then reopen the page.'},10000);
+  (async()=>{
+    db=self.claude&&self.claude.use?await self.claude.use('db'):null;
+    if(!db){clearTimeout(slow);$('fuelmsg').textContent='Your fill-ups load only when you are signed in to Claude.';return}
+    const bad=()=>{if(!fills.length)$('fuelmsg').textContent='Your fill-ups did not load. Reopen the page to try again.'};
+    db.collection('fills').onSnapshot(s=>{
+      if(!s.docs.length&&s.metadata&&s.metadata.fromCache)return;
+      clearTimeout(slow);fills=s.docs.map(d=>({id:d.id,...d.data()})).filter(r=>r.date&&r.gallons).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);drawFuel()},bad);
+    db.doc('car/scan').onSnapshot(s=>{if(s.exists&&!link){const d=s.data();drawCodes(d.codes||[],`From your ${d.source||'scan'} on ${day(d.date)}.`)}},()=>{});
+  })();
+}
+}
+</script>
+</body></html>
